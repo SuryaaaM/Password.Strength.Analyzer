@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Password Strength Analyzer</title>
+<meta name="claude:search" content="A password strength checker. Type a password to see its score, entropy and estimated crack time, generate stronger ones, and block reuse with salted PBKDF2 hashes. Dark neon design.">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0);--c:#29f0ff;--p:0;--line:#ffffff1a}
+*{box-sizing:border-box}
+html{background:#090518}
+body{margin:0;min-height:100vh;color:#ece9ff;font:16px/1.5 'Chakra Petch',system-ui,sans-serif;background:radial-gradient(60% 40% at 10% 0,#ff2bd633,transparent),radial-gradient(60% 45% at 100% 20%,#29f0ff26,transparent),linear-gradient(#ffffff08 1px,transparent 1px) 0 0/100% 32px,linear-gradient(90deg,#ffffff08 1px,transparent 1px) 0 0/32px 100%,#090518}
+main{max-width:980px;margin:auto;padding:28px 16px;display:grid;gap:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));align-items:start}
+header,.wide{grid-column:1/-1}
+h1{font-size:clamp(1.9rem,6vw,3rem);line-height:1.1;margin:0;text-shadow:-2px 0 #ff2bd6,2px 0 #29f0ff}
+header p{margin:8px 0 0;color:#aaa2d6}
+section{background:#140d30cc;border:1px solid var(--line);border-radius:16px;padding:20px;backdrop-filter:blur(10px);min-width:0}
+h2{font-size:1.1rem;margin:0 0 12px}
+input,button{font:inherit;border-radius:10px;padding:12px 16px}
+input{width:100%;background:#090518;color:#fff;border:2px solid var(--line);font-size:1.15rem}
+input:focus{outline:0;border-color:var(--c);box-shadow:0 0 24px -6px var(--c)}
+button{cursor:pointer;margin:10px 8px 0 0;background:#29f0ff14;border:1px solid #29f0ff66;color:#8ff7ff;transition:.2s}
+button:hover,button:focus-visible{background:#29f0ff33;box-shadow:0 0 18px #29f0ff66}
+#gen,#save{background:linear-gradient(90deg,#ff2bd6,#7a3cff);border:0;color:#fff;font-weight:700}
+#ring{width:220px;aspect-ratio:1;margin:0 auto 16px;border-radius:50%;display:grid;place-content:center;text-align:center;background:radial-gradient(closest-side,#110a2a 80%,transparent 81% 99%,#0000),conic-gradient(var(--c) calc(var(--p)*1%),#ffffff14 0);filter:drop-shadow(0 0 14px color-mix(in srgb,var(--c) 45%,transparent))}
+#score{font-size:4rem;font-weight:700;line-height:1;color:var(--c)}
+#bar{display:flex;gap:6px;margin:12px 0}
+#bar i{flex:1;height:8px;border-radius:8px;background:#251b55}
+#label,#ent,.mid{text-align:center}
+#label{font-size:1.3rem;font-weight:700}
+#time{font-size:2rem;font-weight:700;text-align:center;overflow-wrap:anywhere}
+#ent{color:#aaa2d6;font-size:.9rem}
+ul{list-style:none;padding:0;margin:0}
+li{padding:9px 12px;margin-top:6px;border-radius:8px;background:#ffffff08;border-left:3px solid currentColor}
+code{display:block;background:#090518;border:1px solid var(--line);border-radius:10px;padding:12px;margin-top:10px;overflow-wrap:anywhere;cursor:pointer;color:#4dff9a}
+p{color:#aaa2d6}
+</style></head><body><main>
+<header><h1>Password Strength Analyzer</h1><p>See how long your password would survive an attack. Everything is checked on your device.</p></header>
+<section class="wide"><input id="pw" type="password" placeholder="Type a test password" autocomplete="off" aria-label="Password"><input id="info" placeholder="Optional: a name or birth year to test against" autocomplete="off" aria-label="Personal details" style="margin-top:10px;font-size:1rem"><button id="show">Show password</button></section>
+<section><div id="ring"><div><div id="score">0</div>out of 100</div></div><div id="label" aria-live="polite"></div><div id="bar"><i></i><i></i><i></i><i></i><i></i></div><div id="time"></div><div id="ent"></div></section>
+<section><h2>Security checks</h2><ul id="checks"></ul></section>
+<section><h2>Stronger alternatives</h2><p>Tap one to copy it.</p><button id="gen">Generate passwords</button><div id="sugs"></div></section>
+<section><h2>Reuse protection</h2><p>Saves only a salted PBKDF2-SHA256 hash in this browser, never the password.</p><button id="save">Check and save password</button><button id="clear">Clear history</button><p id="msg" aria-live="polite"></p></section>
+<section><h2>Attack simulator</h2><p>Average time to crack, by type of attacker.</p><ul id="attacks"></ul></section>
+<section><h2>Crypto lab</h2><p>Change one letter and watch the whole SHA-256 hash change.</p>Plain SHA-256<code id="h1">Type a password</code>SHA-256 with a random salt<code id="h2">Type a password</code><p>A salt gives the same password a different hash. Real systems also use a slow function such as PBKDF2.</p></section>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const common=['password','passw0rd','123456','12345678','qwerty','admin','welcome','iloveyou','letmein','india','abc123','monkey','dragon','football','cricket'];
+const seqs=['abcdefghijklmnopqrstuvwxyz','0123456789','qwertyuiop','asdfghjkl','zxcvbnm'];
+function analyze(p){
+  const low=p.toLowerCase();
+  const sets=[[/[a-z]/,26],[/[A-Z]/,26],[/\d/,10],[/[^a-zA-Z0-9]/,33]];
+  const pool=sets.reduce((s,[r,n])=>s+(r.test(p)?n:0),0);
+  const mine=$('info').value.toLowerCase().split(/\s+/).filter(w=>w.length>2);
+  const word=common.concat(mine).find(w=>low.includes(w));
+  const seq=seqs.some(s=>[...low].some((_,i)=>i+3<=low.length&&s.includes(low.slice(i,i+3))));
+  const repeat=/(.)\1\1/.test(p);
+  let bits=p.length?p.length*Math.log2(pool):0;
+  if(word)bits-=(word.length-1)*Math.log2(pool);
+  if(seq)bits-=10;
+  if(repeat)bits-=10;
+  if(new Set(p).size<p.length/2)bits*=.7;
+  bits=Math.max(0,bits);
+  return {bits,checks:[
+    [p.length>=12,'At least 12 characters'],
+    [sets[0][0].test(p)&&sets[1][0].test(p),'Upper and lower case letters'],
+    [sets[2][0].test(p),'A number'],
+    [sets[3][0].test(p),'A symbol'],
+    [p&&!word,'No common word or personal detail'],
+    [p&&!seq&&!repeat,'No sequences or repeats (abc, 123, aaa)']]};
+}
+function crack(bits,rate=1e10){
+  const s=2**bits/2/rate;
+  if(s<1)return 'Under a second';
+  for(const [n,v] of [['years',31536000],['days',86400],['hours',3600],['minutes',60],['seconds',1]])
+    if(s>=v){const x=s/v;return (x>1e6?x.toExponential(1):Math.round(x))+' '+n}
+}
+$('pw').oninput=()=>{
+  const p=$('pw').value,{bits,checks}=analyze(p);
+  const level=!p?0:bits<28?1:bits<40?2:bits<60?3:bits<80?4:5;
+  const color=['#251b55','#ff3b6b','#ff8a3d','#ffd93d','#29f0ff','#4dff9a'][level];
+  [...$('bar').children].forEach((e,i)=>e.style.background=i<level?color:'#251b55');
+  $('label').textContent=['Waiting for input','Very weak','Weak','Fair','Strong','Very strong'][level];
+  $('time').textContent=p?crack(bits):'';
+  $('time').style.color=color;
+  $('ent').textContent=p?`to crack at 10 billion guesses per second (about ${Math.round(bits)} bits of entropy)`:'';
+  $('checks').innerHTML=checks.map(([ok,t])=>`<li style="color:${ok?'#4dff9a':'#ff7a9c'}">${ok?'✓':'✗'} ${t}</li>`).join('');
+  const r=document.documentElement.style;
+  r.setProperty('--p',Math.min(100,Math.round(bits)));
+  r.setProperty('--c',p?color:'#29f0ff');
+  $('score').textContent=Math.min(100,Math.round(bits));
+  $('msg').textContent='';
+};
+$('sugs').onclick=async e=>{
+  const c=e.target.closest('code');if(!c)return;
+  try{await navigator.clipboard.writeText(c.textContent);$('gen').textContent='Copied. Generate more'}
+  catch(x){getSelection().selectAllChildren(c)}
+};
+$('pw').oninput();
+$('show').onclick=()=>{const h=$('pw').type==='password';$('pw').type=h?'text':'password';$('show').textContent=h?'Hide password':'Show password'};
+function rand(n){const max=2**32-(2**32%n),a=new Uint32Array(1);do crypto.getRandomValues(a);while(a[0]>=max);return a[0]%n}
+const pick=(s,n)=>Array.from({length:n},()=>s[rand(s.length)]);
+$('gen').onclick=()=>{
+  const chars='ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%^&*?';
+  const words='neon cipher falcon orbit mango quartz tiger rocket pixel monsoon copper lantern glacier banyan comet voltage saffron kernel nimbus raven socket prism jungle anchor meteor cobalt harbor lotus quantum zephyr ember walnut'.split(' ');
+  const list=[pick(chars,16).join(''),pick(chars,20).join(''),pick(words,5).join('-')+'-'+rand(100)];
+  $('sugs').innerHTML=list.map(x=>`<code>${x.replace(/&/g,'&amp;')}</code>`).join('');
+};
+const KEY='pw-history';
+const hex=b=>[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('');
+$('save').onclick=async()=>{
+  const p=$('pw').value;
+  if(!p){$('msg').textContent='Type a password first.';return}
+  try{
+    const db=JSON.parse(localStorage.getItem(KEY)||'null')||{salt:hex(crypto.getRandomValues(new Uint8Array(16))),hashes:[]};
+    const k=await crypto.subtle.importKey('raw',new TextEncoder().encode(p),'PBKDF2',false,['deriveBits']);
+    const h=hex(await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new TextEncoder().encode(db.salt),iterations:600000},k,256));
+    if(db.hashes.includes(h)){$('msg').textContent='Reused password. Choose a different one.';return}
+    db.hashes.push(h);
+    localStorage.setItem(KEY,JSON.stringify(db));
+    $('msg').textContent='New password. Saved hash: '+h.slice(0,24)+'…';
+  }catch(e){$('msg').textContent='This browser blocked storage or hashing.'}
+};
+$('clear').onclick=()=>{try{localStorage.removeItem(KEY);$('msg').textContent='History cleared.'}catch(e){$('msg').textContent='Storage is blocked.'}};
+const salt=hex(crypto.getRandomValues(new Uint8Array(8)));
+const sha=async t=>hex(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(t)));
+async function lab(){
+  const p=$('pw').value,{bits}=analyze(p);
+  $('attacks').innerHTML=[['Website with login limits',.03],['Website without limits',100],['Stolen slow hashes',1e4],['Stolen fast hashes, GPU',1e10]].map(([n,r])=>`<li>${n}<br><b>${p?crack(bits,r):'Waiting'}</b></li>`).join('');
+  const a=p?await sha(p):'Type a password',b=p?await sha(salt+p):'Type a password';
+  if(p!==$('pw').value)return;
+  $('h1').textContent=a;$('h2').textContent=b;
+}
+$('pw').addEventListener('input',lab);
+$('info').oninput=()=>{$('pw').oninput();lab()};
+lab();
+</script></body></html>
